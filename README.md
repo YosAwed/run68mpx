@@ -45,6 +45,7 @@ Human68k の実行ファイル（`.x` / `.r`）を macOS などのターミナ�
 ### CLI向けDOSCALL／IOCSCALL
 
 - DOSCALLの`PUTCHAR`、`KEYSNS`、`KFLUSH`、`KEYCTRL`の先読み、`CURDRV`をPOSIX端末で動作するよう修正
+- macOS／Linuxの `IOCTRL` で端末・ファイル・パイプを区別し、入出力状態を確認。キーの先読みではパイプのEOFを入力として扱わず、先読みしたバイトは通常のファイル読み取りでも取得可能
 - `GETDATE`／`SETDATE`と`GETTIME`／`SETTIME`／`SETTIM2`を仮想RTCへ接続。ゲストから日時を変更してもMac本体のシステム時計は変更しない
 - `SETENV`／`GETENV`でゲスト環境ブロックを更新・参照。`GETSS`、`WAIT`、`SETPDB`、`MAKETMP`、`FATCHK`、`S_MALLOC`／`S_MFREE`をCLI向けに接続（`S_PROCESS`によるサブメモリ管理は未対応）
 - `-S size`で実行時スタックサイズ（KB）を指定可能（既定64KB）

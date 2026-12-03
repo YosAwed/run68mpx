@@ -355,6 +355,15 @@ if(BUILD_TESTING)
   target_include_directories(run68_test_doscall_cli PRIVATE src)
   add_test(NAME dos_cli_calls COMMAND run68_test_doscall_cli)
 
+  if(APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+      add_test(NAME dos_console_integration
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_dos_console.py"
+          "$<TARGET_FILE:run68>")
+    endif()
+  endif()
+
   add_executable(run68_test_stack_parse
     tests/test_stack_parse.c
     src/stack_layout.c

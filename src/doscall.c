@@ -75,6 +75,7 @@
   #include <time.h>
   #include <dirent.h>
   #include <sys/statvfs.h>
+  #include <poll.h>
   #include <unistd.h>
   #include <fcntl.h>
 #elif defined(__EMSCRIPTEN__)
@@ -403,13 +404,17 @@ int dos_call( UChar code )
 #else
 			rd [ 0 ] = 0;
 			if ( run68_console_kbhit() != 0 ) {
-				c = run68_console_getch(FALSE);
-				if ( c == 0x00 ) {
+				int key = run68_console_getch(FALSE);
+				if (key == EOF)
+					break;
+				c = (UChar)key;
+#if defined(DOSX)
+				if (c == 0)
 					c = run68_console_getch(FALSE);
-				} else {
-					if ( ini_info.pc98_key == TRUE )
-					  c = cnv_key98( c );
-				}
+				else
+#endif
+				if (c != 0 && ini_info.pc98_key == TRUE)
+					c = cnv_key98(c);
 				if ( srt == 0xFE )
 				  run68_console_ungetch( c );
 				rd [ 0 ] = c;
@@ -1433,6 +1438,46 @@ static Long Kflush( short mode )
  */
 static Long Ioctrl( short mode, Long stack_adr )
 {
+#if defined(__APPLE__) || defined(__linux__)
+	short fno;
+	FILE *stream;
+	int fd;
+	struct stat info;
+	struct pollfd output;
+	off_t position;
+
+	if (mode != 0 && mode != 6 && mode != 7)
+		return -1;
+	fno = (short)mem_get(stack_adr, S_WORD);
+	if (fno < 0 || fno >= FILE_MAX || finfo[fno].fh == NULL)
+		return -6;
+	stream = finfo[fno].fh;
+	fd = fileno(stream);
+
+	if (mode == 0) {
+		if (!isatty(fd))
+			return 0;
+		return finfo[fno].mode == 0 ? 0x80C1 :
+		       finfo[fno].mode == 1 ? 0x80C2 : 0x80C3;
+	}
+	if (mode == 6) {
+		if (finfo[fno].mode == 1)
+			return 0;
+		/* Query regular files without changing the position or access
+		   direction of streams opened for both reading and writing. */
+		if (fstat(fd, &info) == 0 && S_ISREG(info.st_mode)) {
+			position = ftello(stream);
+			return position >= 0 && position < info.st_size ? 0xFF : 0;
+		}
+		return run68_stream_input_ready(stream) ? 0xFF : 0;
+	}
+
+	if (finfo[fno].mode == 0 || ferror(stream))
+		return 0;
+	output = (struct pollfd){ .fd = fd, .events = POLLOUT };
+	return poll(&output, 1, 0) > 0 && (output.revents & POLLOUT) != 0 &&
+	       (output.revents & (POLLERR | POLLHUP | POLLNVAL)) == 0 ? 0xFF : 0;
+#else
 	short    fno;
 
 	switch( mode ) {
@@ -1468,6 +1513,7 @@ static Long Ioctrl( short mode, Long stack_adr )
 	  default:
 		return( 0 );
 	}
+#endif
 }
 
 /*
@@ -3347,20 +3393,27 @@ static Long Keyctrl( short mode, Long stack_adr )
 				c = cnv_key98( c );
 		}
 		return( c );
-	case 1:        /* キーの先読み */
-		if ( run68_console_kbhit() == 0 )
-		  return( 0 );
-		c = run68_console_getch(FALSE);
-		if ( c == 0x00 ) {
+	case 1: {      /* キーの先読み */
+		int key;
+		if (run68_console_kbhit() == 0)
+			return 0;
+		key = run68_console_getch(FALSE);
+		if (key == EOF)
+			return 0;
+		c = (UChar)key;
+#if defined(WIN32) || defined(DOSX)
+		if (c == 0x00) {
 			c = run68_console_getch(FALSE);
-			if ( c == 0x85 )    /* F11 */
+			if (c == 0x85)    /* F11 */
 				c = 0x03;    /* break */
-		} else {
-			if ( ini_info.pc98_key == TRUE )
-				c = cnv_key98( c );
+		} else
+#endif
+		if (ini_info.pc98_key == TRUE) {
+			c = cnv_key98(c);
 		}
-		(void)run68_console_ungetch( c );
-		return( c );
+		(void)run68_console_ungetch(c);
+		return c;
+	}
 	default:
 		return( 0 );
 	}

@@ -395,6 +395,9 @@ uint64_t pcm8_call_count(void);
 unsigned int pcm8_used_channel_mask(void);
 
 /* hostconsole.c */
+#if !defined(WIN32) && !defined(DOSX) && !defined(__EMSCRIPTEN__)
+BOOL run68_stream_input_ready(FILE *stream);
+#endif
 int	run68_console_getch( BOOL );
 int	run68_console_kbhit( void );
 BOOL	run68_console_ungetch( int );

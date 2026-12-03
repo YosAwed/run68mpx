@@ -101,13 +101,9 @@ if [[ -z $wav ]]; then
     "$run68" --cpu=musashi --audio=live MXPLAY.X MXDRV.X "music/$track"
 else
     temporary_wav=$(mktemp "${wav%/*}/.run68play.XXXXXXXX")
-    # A pipe whose writer stays open gives MXPLAY neither a key nor EOF.
-    mkfifo "$work/input"
-    exec 3<>"$work/input"
     "$run68" --cpu=musashi "--audio=wav:$temporary_wav" \
         "--wav-duration=$duration" "--wav-fade=${fade:-0}" \
-        MXPLAY.X MXDRV.X "music/$track" <&3 3<&-
-    exec 3>&-
+        MXPLAY.X MXDRV.X "music/$track" </dev/null
     [[ ! -d $wav ]] || die "output already exists: $wav"
     mv -n -- "$temporary_wav" "$wav"
     [[ ! -e $temporary_wav ]] || die "output already exists: $wav"

@@ -58,11 +58,11 @@ void run68_console_end_raw_input(void)
 
 #else
 
-#include <sys/select.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <termios.h>
 #include <unistd.h>
 
-static int console_pushback = EOF;
 static int console_raw_active;
 static struct termios console_original;
 
@@ -72,11 +72,6 @@ int run68_console_getch(BOOL echo)
 	struct termios raw;
 	int result;
 
-	if (console_pushback != EOF) {
-		result = console_pushback;
-		console_pushback = EOF;
-		return result;
-	}
 	if (console_raw_active)
 		return getchar();
 	if (!isatty(STDIN_FILENO) || tcgetattr(STDIN_FILENO, &original) != 0)
@@ -96,24 +91,47 @@ int run68_console_getch(BOOL echo)
 	return result;
 }
 
+BOOL run68_stream_input_ready(FILE *stream)
+{
+	int fd = fileno(stream);
+	BOOL changed;
+	int flags;
+	int key;
+	int read_error;
+
+	if (feof(stream) || ferror(stream))
+		return FALSE;
+	flags = fcntl(fd, F_GETFL);
+	if (flags == -1)
+		return FALSE;
+	changed = (flags & O_NONBLOCK) == 0;
+	if (changed && fcntl(fd, F_SETFL, flags | O_NONBLOCK) == -1)
+		return FALSE;
+
+	/* Probe through stdio so buffered bytes and descriptor reads agree. */
+	key = fgetc(stream);
+	read_error = errno;
+	if (changed)
+		(void)fcntl(fd, F_SETFL, flags);
+	if (key != EOF)
+		return ungetc(key, stream) != EOF;
+
+	/* An empty pipe is retryable. Terminal EOF (Ctrl-D) is transient. */
+	if ((ferror(stream) && (read_error == EAGAIN ||
+	                        read_error == EWOULDBLOCK || read_error == EINTR)) ||
+	    (feof(stream) && isatty(fd)))
+		clearerr(stream);
+	return FALSE;
+}
+
 int run68_console_kbhit(void)
 {
-	fd_set read_set;
-	struct timeval timeout = {0, 0};
-
-	if (console_pushback != EOF)
-		return 1;
-	FD_ZERO(&read_set);
-	FD_SET(STDIN_FILENO, &read_set);
-	return select(STDIN_FILENO + 1, &read_set, NULL, NULL, &timeout) > 0;
+	return run68_stream_input_ready(stdin);
 }
 
 BOOL run68_console_ungetch(int c)
 {
-	if (console_pushback != EOF || c == EOF)
-		return FALSE;
-	console_pushback = (unsigned char)c;
-	return TRUE;
+	return ungetc(c, stdin) != EOF;
 }
 
 BOOL run68_console_begin_raw_input(void)
