@@ -28,6 +28,8 @@ struct X68K_AUDIO {
 	X68K_PCM8 *pcm8;
 	uint64_t clock_remainder;
 	uint64_t frames_written;
+	uint64_t frame_limit;
+	uint64_t fade_frames;
 	int mode;
 	int failed;
 #if defined(__APPLE__)
@@ -73,16 +75,33 @@ static int write_wav_header(FILE *wav, uint32_t sample_rate,
 	return fwrite(header, 1, sizeof(header), wav) == sizeof(header) ? 0 : -1;
 }
 
+int x68k_audio_wav_should_stop(const X68K_AUDIO *audio)
+{
+	return audio != NULL && audio->frame_limit != 0 &&
+	       (audio->failed || audio->frames_written == audio->frame_limit);
+}
+
 static int write_wav_frames(X68K_AUDIO *audio, const int16_t *samples,
 	size_t frames)
 {
 	unsigned char bytes[AUDIO_FRAME_CHUNK * 4];
-	size_t index;
-
 	if (frames > AUDIO_FRAME_CHUNK)
 		return -1;
-	for (index = 0; index < frames * 2; ++index)
-		put_u16le(bytes + index * 2, (uint16_t)samples[index]);
+	if (audio->frame_limit != 0 &&
+	    frames > audio->frame_limit - audio->frames_written)
+		frames = (size_t)(audio->frame_limit - audio->frames_written);
+	for (size_t frame = 0; frame < frames; ++frame) {
+		uint64_t remaining = audio->fade_frames == 0 ? 0 :
+			audio->frame_limit - audio->frames_written - frame;
+		for (size_t channel = 0; channel < 2; ++channel) {
+			size_t index = frame * 2 + channel;
+			int64_t sample = samples[index];
+			if (audio->fade_frames != 0 && remaining <= audio->fade_frames)
+				sample = sample * (int64_t)(remaining - 1) /
+				         (int64_t)audio->fade_frames;
+			put_u16le(bytes + index * 2, (uint16_t)sample);
+		}
+	}
 	if (fwrite(bytes, 4, frames, audio->wav) != frames)
 		return -1;
 	audio->frames_written += frames;
@@ -99,12 +118,13 @@ static int write_frames(X68K_AUDIO *audio, const int16_t *samples,
 	return write_wav_frames(audio, samples, frames);
 }
 
-X68K_AUDIO *x68k_audio_create_wav(const char *path)
+X68K_AUDIO *x68k_audio_create_wav(const char *path,
+	uint32_t duration, uint32_t fade)
 {
 	X68K_AUDIO *audio;
 	X68K_OPM_BACKEND backend;
 
-	if (path == NULL || path[0] == '\0')
+	if (path == NULL || path[0] == '\0' || fade > duration)
 		return NULL;
 	audio = (X68K_AUDIO *)calloc(1, sizeof(*audio));
 	if (audio == NULL)
@@ -119,7 +139,11 @@ X68K_AUDIO *x68k_audio_create_wav(const char *path)
 		free(audio);
 		return NULL;
 	}
-	audio->wav = fopen(path, "wb+");
+	uint32_t sample_rate = x68k_ym2151_sample_rate(audio->opm);
+	audio->frame_limit = (uint64_t)duration * sample_rate;
+	audio->fade_frames = (uint64_t)fade * sample_rate;
+	if (audio->frame_limit <= (UINT32_MAX - 36u) / 4u)
+		audio->wav = fopen(path, "wb+");
 	if (audio->wav == NULL ||
 	    write_wav_header(audio->wav, x68k_ym2151_sample_rate(audio->opm), 0)
 	        != 0) {
@@ -187,7 +211,7 @@ void x68k_audio_advance_cpu_cycles(X68K_AUDIO *audio, uint32_t cpu_cycles)
 	opm_clocks = (uint32_t)(scaled_clocks / X68000_CPU_CLOCK);
 	audio->clock_remainder = scaled_clocks % X68000_CPU_CLOCK;
 
-	while (opm_clocks != 0) {
+	while (opm_clocks != 0 && !x68k_audio_wav_should_stop(audio)) {
 		uint32_t step = opm_clocks > 2048 ? 2048 : opm_clocks;
 		size_t frames = x68k_ym2151_advance(audio->opm, step, samples,
 		                                    AUDIO_FRAME_CHUNK);

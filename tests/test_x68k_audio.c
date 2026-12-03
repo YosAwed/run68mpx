@@ -52,17 +52,18 @@ int main(int argc, char **argv)
 	int nonzero = 0;
 	int result = 0;
 
-	if (argc != 2)
+	if (argc < 2 || argc > 3)
 		return 2;
+	int timed = argc == 3;
 	path = argv[1];
 	(void)remove(path);
-	audio = x68k_audio_create_wav(path);
+	audio = x68k_audio_create_wav(path, timed, timed);
 	if (audio == NULL) {
 		fprintf(stderr, "failed to create WAV audio backend\n");
 		return 1;
 	}
 	program_test_tone();
-	x68k_audio_advance_cpu_cycles(audio, 1000000);
+	x68k_audio_advance_cpu_cycles(audio, timed ? 10123456 : 1000000);
 	if (x68k_audio_destroy(audio) != 0) {
 		fprintf(stderr, "failed to finalize WAV audio backend\n");
 		return 1;
@@ -87,7 +88,7 @@ int main(int argc, char **argv)
 		        get_u32le(header + 24));
 		result = 1;
 	}
-	if (get_u32le(header + 40) != 25000) {
+	if (get_u32le(header + 40) != (timed ? 250000 : 25000)) {
 		fprintf(stderr, "unexpected WAV data size: %u\n",
 		        get_u32le(header + 40));
 		result = 1;
@@ -98,6 +99,13 @@ int main(int argc, char **argv)
 		nonzero = nonzero || sample_bytes[index] != 0;
 	if (!nonzero) {
 		fprintf(stderr, "generated WAV contains only silence\n");
+		result = 1;
+	}
+	if (timed &&
+	    (fseek(wav, -4, SEEK_END) != 0 ||
+	     fread(sample_bytes, 1, 4, wav) != 4 ||
+	     get_u32le(sample_bytes) != 0)) {
+		fprintf(stderr, "WAV fade did not reach silence\n");
 		result = 1;
 	}
 	fclose(wav);
