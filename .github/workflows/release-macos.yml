@@ -1,6 +1,16 @@
 name: macOS distribution
 
 on:
+  pull_request:
+    paths:
+      - '.github/workflows/release-macos.yml'
+      - 'CMakeLists.txt'
+      - 'guest/**'
+      - 'scripts/package_macos.sh'
+      - 'scripts/run68play'
+      - 'src/**'
+      - 'tests/**'
+      - 'third_party/**'
   push:
     tags: ['v*']
   workflow_dispatch:
