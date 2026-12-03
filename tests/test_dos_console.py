@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import pty
+import shutil
 import struct
 import subprocess
 import sys
@@ -108,12 +109,54 @@ def exercise(run68, cpu, directory):
         os.close(master)
         os.close(slave)
 
+    master, slave = pty.openpty()
+    try:
+        # Ctrl-D ends one read on a canonical terminal, not all later input.
+        os.write(master, b"\x04A\n")
+        run("terminal after Ctrl-D", (
+            fgetc(-1), keysns(-1), ioctrl(6, 0, 255), fgetc(ord("A")),
+        ), slave, slave)
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
+def exercise_pc98(run68, cpu, directory):
+    """Peeked keys go back as read, so file reads see the original byte."""
+    program = Path(directory) / "check.r"
+    checks = (
+        kbhit(0x1F), fgetc(0x0A),
+        keyctrl(0x1F), (0xFF24, (0,), 0x1F),
+        keyctrl(0x1E), fgetc(0x0B),
+    )
+    guest(program, checks)
+    with tempfile.TemporaryFile() as redirected:
+        redirected.write(b"\n\n\x0b")
+        redirected.seek(0)
+        result = subprocess.run(
+            [run68, f"--cpu={cpu}", program.name], cwd=directory,
+            stdin=redirected, stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE, timeout=5,
+        )
+    if result.returncode:
+        index = result.returncode - 1
+        check = checks[index] if 0 <= index < len(checks) else None
+        raise RuntimeError(
+            f"pc98 keys ({cpu}): exit {result.returncode}, check {check}, "
+            f"stderr {result.stderr!r}"
+        )
+
 
 def main():
     run68 = str(Path(sys.argv[1]).resolve())
     with tempfile.TemporaryDirectory(prefix="run68-dos-", dir="/tmp") as directory:
+        # run68 reads run68.ini from beside its own executable.
+        pc98_run68 = Path(directory) / "run68"
+        shutil.copy2(run68, pc98_run68)
+        (Path(directory) / "run68.ini").write_text("[all]\npc98\n")
         for cpu in ("legacy", "musashi"):
             exercise(run68, cpu, directory)
+            exercise_pc98(str(pc98_run68), cpu, directory)
 
 
 if __name__ == "__main__":

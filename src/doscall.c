@@ -408,15 +408,18 @@ int dos_call( UChar code )
 				if (key == EOF)
 					break;
 				c = (UChar)key;
+				/* Push back the byte as read so later file reads see the
+				   original input. Keyboard reads convert it again. */
+				UChar peeked = c;
 #if defined(DOSX)
 				if (c == 0)
-					c = run68_console_getch(FALSE);
+					peeked = c = run68_console_getch(FALSE);
 				else
 #endif
 				if (c != 0 && ini_info.pc98_key == TRUE)
 					c = cnv_key98(c);
 				if ( srt == 0xFE )
-				  run68_console_ungetch( c );
+				  run68_console_ungetch( peeked );
 				rd [ 0 ] = c;
 			}
 #endif
@@ -3405,17 +3408,21 @@ static Long Keyctrl( short mode, Long stack_adr )
 		if (key == EOF)
 			return 0;
 		c = (UChar)key;
+		/* Push back the byte as read so later file reads see the original
+		   input. KEYCTRL mode 0 converts it again. */
+		UChar peeked = c;
 #if defined(WIN32) || defined(DOSX)
 		if (c == 0x00) {
 			c = run68_console_getch(FALSE);
 			if (c == 0x85)    /* F11 */
 				c = 0x03;    /* break */
+			peeked = c;
 		} else
 #endif
 		if (ini_info.pc98_key == TRUE) {
 			c = cnv_key98(c);
 		}
-		(void)run68_console_ungetch(c);
+		(void)run68_console_ungetch(peeked);
 		return c;
 	}
 	default:
