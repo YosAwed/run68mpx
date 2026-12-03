@@ -1446,11 +1446,15 @@ static Long Ioctrl( short mode, Long stack_adr )
 	struct pollfd output;
 	off_t position;
 
-	if (mode != 0 && mode != 6 && mode != 7)
+	if (mode != 0 && mode != 1 && mode != 6 && mode != 7)
 		return -1;
 	fno = (short)mem_get(stack_adr, S_WORD);
 	if (fno < 0 || fno >= FILE_MAX || finfo[fno].fh == NULL)
 		return -6;
+	/* Programs set CON raw mode with mode 1. Accept it as a no-op as
+	   before, since host terminal modes are managed separately. */
+	if (mode == 1)
+		return 0;
 	stream = finfo[fno].fh;
 	fd = fileno(stream);
 

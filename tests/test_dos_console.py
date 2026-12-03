@@ -63,7 +63,7 @@ def exercise(run68, cpu, directory):
     no_input = (ioctrl(0, 0, 0), ioctrl(6, 0, 0), keysns(0), keyctrl(0), kbhit(0))
     run("closed stdin", no_input + (
         ioctrl(0, -1, -6), ioctrl(6, 20, -6), ioctrl(7, 5, -6),
-        ioctrl(15, 0, -1),
+        ioctrl(1, 0, 0), ioctrl(1, -1, -6), ioctrl(15, 0, -1),
     ), subprocess.DEVNULL)
 
     with tempfile.TemporaryFile() as redirected, tempfile.TemporaryFile() as output:
