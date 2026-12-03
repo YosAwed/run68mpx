@@ -65,7 +65,7 @@ VRAM、物理ディスク、シリアル、マウスなど、上記以外の実�
 - Apple Silicon／Intel macOSおよびLinuxを対象にしたCI構成へ更新
 - CTestによる24系統の回帰テストを追加し、CPU命令、例外、メモリ、ローダ、スタックレイアウト、DOSファイル検索、CLI向けDOS／IOCS、Musashiバックエンド、OPM／ADPCM／PCM8音声を検証
 - AddressSanitizer／UndefinedBehaviorSanitizerを有効にできる `RUN68_ENABLE_SANITIZERS` オプションを追加
-- コンパイラ警告を強化し、現在のバージョン表示を `0.10.0` に更新
+- コンパイラ警告を強化し、現在のバージョン表示を `0.11.0` に更新
 
 これらの変更は元の作者・移植者の成果を置き換えるものではなく、既存の互換性を維持しながら精度とmacOS上の安全性を高めることを目的としています。
 
