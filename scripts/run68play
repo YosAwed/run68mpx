@@ -1,0 +1,114 @@
+#!/bin/bash
+set -euo pipefail
+
+usage() {
+    cat <<'HELP'
+Usage: run68play MUSIC.MDX [--mxdrv MXDRV.X]
+       run68play MUSIC.MDX [--mxdrv MXDRV.X] --wav OUTPUT --duration SEC [--fade SEC]
+
+MXDRV.X defaults to RUN68_MXDRV, then MXDRV.X next to the launcher.
+RUN68_BIN and RUN68_MXPLAY can override the bundled run68 and MXPLAY.X.
+For WAV recording, SEC is a whole number and the final fade defaults to 0.
+HELP
+}
+
+die() {
+    printf 'run68play: %s\n' "$*" >&2
+    exit 1
+}
+
+absolute() {
+    case $1 in
+        /*) printf '%s\n' "$1" ;;
+        *) printf '%s/%s\n' "$PWD" "$1" ;;
+    esac
+}
+
+launcher_dir=$(cd -- "$(dirname -- "$0")" && pwd)
+run68=${RUN68_BIN:-"$launcher_dir/run68"}
+mxplay=${RUN68_MXPLAY:-"$launcher_dir/MXPLAY.X"}
+driver=${RUN68_MXDRV:-"$launcher_dir/MXDRV.X"}
+music=
+wav=
+duration=
+fade=
+while (( $# )); do
+    case $1 in
+        -h|--help) usage; exit 0 ;;
+        --mxdrv|--wav|--duration|--fade)
+            [[ $# -ge 2 && -n $2 ]] || die "$1 requires a value"
+            case $1 in
+                --mxdrv) driver=$2 ;;
+                --wav) wav=$2 ;;
+                --duration) duration=$2 ;;
+                --fade) fade=$2 ;;
+            esac
+            shift
+            ;;
+        --)
+            shift
+            [[ $# == 1 && -z $music ]] || die 'specify one MDX file'
+            music=$1
+            ;;
+        -*) die "unknown option: $1" ;;
+        *) [[ -z $music ]] || die 'specify one MDX file'; music=$1 ;;
+    esac
+    shift
+done
+[[ -n $music ]] || die 'specify an MDX file (see --help)'
+[[ -x $run68 ]] || die "run68 not found: $run68"
+[[ -f $mxplay ]] || die "MXPLAY.X not found: $mxplay"
+[[ -f $driver ]] || die "MXDRV.X not found: $driver (use --mxdrv or RUN68_MXDRV)"
+[[ -f $music ]] || die "MDX file not found: $music"
+if [[ -n $wav ]]; then
+    [[ $duration =~ ^[0-9]+$ ]] || die '--wav requires --duration SEC'
+    [[ -z $fade || $fade =~ ^[0-9]+$ ]] || die '--fade requires whole seconds'
+    wav=$(absolute "$wav")
+    [[ ! -e $wav && ! -L $wav ]] || die "output already exists: $wav"
+else
+    [[ -z $duration && -z $fade ]] || die '--duration and --fade require --wav'
+fi
+
+run68=$(absolute "$run68")
+music=$(absolute "$music")
+work=$(mktemp -d /tmp/run68play.XXXXXXXX)
+temporary_wav=
+cleanup() {
+    if [[ -n $temporary_wav ]]; then rm -f -- "$temporary_wav"; fi
+    rm -rf -- "$work"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# MXPLAY splits on spaces. Give it short ASCII paths, with PDX files
+# still visible under their original names beside the MDX.
+ln -s -- "$(absolute "$mxplay")" "$work/MXPLAY.X"
+ln -s -- "$(absolute "$driver")" "$work/MXDRV.X"
+mkdir "$work/music"
+shopt -s nullglob dotglob
+for entry in "${music%/*}"/*; do
+    ln -s -- "$entry" "$work/music/${entry##*/}"
+done
+track=track.mdx
+while [[ -e $work/music/$track || -L $work/music/$track ]]; do
+    track="_$track"
+done
+ln -s -- "$music" "$work/music/$track"
+cd -- "$work"
+
+if [[ -z $wav ]]; then
+    "$run68" --cpu=musashi --audio=live MXPLAY.X MXDRV.X "music/$track"
+else
+    temporary_wav=$(mktemp "${wav%/*}/.run68play.XXXXXXXX")
+    # A pipe whose writer stays open gives MXPLAY neither a key nor EOF.
+    mkfifo "$work/input"
+    exec 3<>"$work/input"
+    "$run68" --cpu=musashi "--audio=wav:$temporary_wav" \
+        "--wav-duration=$duration" "--wav-fade=${fade:-0}" \
+        MXPLAY.X MXDRV.X "music/$track" <&3 3<&-
+    exec 3>&-
+    [[ ! -d $wav ]] || die "output already exists: $wav"
+    mv -n -- "$temporary_wav" "$wav"
+    [[ ! -e $temporary_wav ]] || die "output already exists: $wav"
+fi

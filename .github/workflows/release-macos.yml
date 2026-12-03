@@ -1,0 +1,52 @@
+name: macOS distribution
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build Universal binary
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES='arm64;x86_64'
+          cmake --build build --parallel
+          lipo build/run68 -verify_arch arm64
+          lipo build/run68 -verify_arch x86_64
+          ctest --test-dir build --output-on-failure
+      - name: Package
+        run: |
+          mkdir dist
+          scripts/package_macos.sh build "dist/run68mpx-${GITHUB_REF_NAME//\//-}-macos-universal.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: run68mpx-macos-universal
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: run68mpx-macos-universal
+          path: dist
+      - name: Attach files to GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+          fi

@@ -78,6 +78,34 @@ VRAM、物理ディスク、シリアル、マウスなど、上記以外の実�
 
 主な開発対象はmacOSです。
 
+## macOSですぐに使う
+
+[GitHub Releases](https://github.com/YosAwed/run68mpx/releases) に
+`macos-universal.zip` があるバージョンは、Apple Silicon／Intelのどちらでも
+同じZIPを使えます。ZIPを展開し、ターミナルで展開先のフォルダを開きます。
+`bin/run68`、`bin/run68play`、`bin/MXPLAY.X` が入っています。
+
+```sh
+./bin/run68 /path/to/program.x
+./bin/run68play "/path/to/music.mdx" --mxdrv "/path/to/MXDRV.X"
+./bin/run68play "/path/to/music.mdx" --mxdrv "/path/to/MXDRV.X" \
+  --wav "./output.wav" --duration 180 --fade 3
+```
+
+MXDRV.Xは手元のファイルを指定してください。`bin/MXDRV.X` に置くか
+環境変数 `RUN68_MXDRV` にパスを設定すると、毎回の `--mxdrv` を省略できます。
+曲に必要なPDXは、埋め込み名に合わせてMDXと同じフォルダに置いてください。
+ライブ再生はキーを押すと終了します。
+
+WAV録音はキー入力を必要とせず、ゲストの実行開始から生成した音声が指定秒数に
+達すると自動終了します。MXDRVの初期化に伴う無音も録音時間に含まれます。
+ゲストが先に終了した場合はそこまでの録音になります。
+`--fade` は省略でき、指定すると録音上限の直前にフェードアウトします。
+出力は62.5 kHz、16-bitステレオです。既存の出力ファイルは上書きしません。
+
+リリースの `.sha256` ファイルをZIPと同じフォルダに置くと、
+`shasum -a 256 -c ファイル名.zip.sha256` で照合できます。
+
 ## ビルド
 
 CMake 3.13以降が必要です。macOSでCMakeを未導入の場合はHomebrewでインストールできます。
@@ -96,6 +124,16 @@ Xcodeプロジェクトを生成する場合:
 cmake -S . -B build-xcode -G Xcode
 open build-xcode/run68.xcodeproj
 ```
+
+ソースから簡易ランチャーを使う場合は、ビルド後に
+`RUN68_BIN=build/run68 RUN68_MXPLAY=build/MXPLAY.X scripts/run68play ...`
+と指定できます。MXPLAY.Xは後述の `mxplay` ターゲットでビルドするか、
+配布ZIPから取り出してください。
+
+macOS向け配布ZIPを作る場合は、CMakeの構成時に
+`-DCMAKE_OSX_ARCHITECTURES='arm64;x86_64'` を追加してビルドし、
+`scripts/package_macos.sh build run68mpx-macos-universal.zip` を実行します。
+配布ワークフローはタグの作成時にZIPとSHA-256をGitHub Releasesへ登録します。
 
 ## テスト
 

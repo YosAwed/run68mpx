@@ -205,6 +205,15 @@ if(BUILD_TESTING)
   add_test(NAME audio_wav COMMAND run68_test_audio_wav
     ${CMAKE_CURRENT_BINARY_DIR}/run68-test-opm.wav)
 
+  add_test(NAME audio_wav_fade COMMAND run68_test_audio_wav
+    ${CMAKE_CURRENT_BINARY_DIR}/run68-test-fade.wav fade)
+  add_test(NAME wav_duration_cli
+    COMMAND ${CMAKE_COMMAND}
+      -DRUN68=$<TARGET_FILE:run68>
+      -DFIXTURES=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures
+      -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/run68-test-duration.wav
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_wav_duration.cmake)
+
   add_executable(run68_test_msm6258
     tests/test_msm6258.c
     src/msm6258.c
@@ -417,3 +426,10 @@ if(RUN68_ENABLE_SANITIZERS AND CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
 endif()
 
 INSTALL(TARGETS run68 RUNTIME DESTINATION bin)
+
+if(UNIX AND NOT EMSCRIPTEN)
+  install(PROGRAMS scripts/run68play DESTINATION bin)
+  if(TARGET mxplay)
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/MXPLAY.X" DESTINATION bin OPTIONAL)
+  endif()
+endif()

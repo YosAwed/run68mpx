@@ -6,7 +6,9 @@
 
 typedef struct X68K_AUDIO X68K_AUDIO;
 
-X68K_AUDIO *x68k_audio_create_wav(const char *path);
+X68K_AUDIO *x68k_audio_create_wav(const char *path,
+	uint32_t duration, uint32_t fade);
+int x68k_audio_wav_should_stop(const X68K_AUDIO *audio);
 /* Open the host's default real-time audio output. Currently available on macOS. */
 X68K_AUDIO *x68k_audio_create_live(void);
 void x68k_audio_advance_cpu_cycles(X68K_AUDIO *audio, uint32_t cpu_cycles);

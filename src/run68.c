@@ -80,8 +80,8 @@
 
 #define prog_ptr_u ((unsigned char *)prog_ptr)
 
-static  int     exec_trap(BOOL *restart);
-static  int     exec_notrap(BOOL *restart);
+static  int     exec_trap(BOOL *restart, BOOL timed_recording);
+static  int     exec_notrap(BOOL *restart, BOOL timed_recording);
 static  void    trap_table_make( void );
 static  void    make_iocs_stub(UChar number, Long address);
 extern char *disassemble(Long addr, Long* next_addr);
@@ -157,6 +157,21 @@ static size_t run68_pcm8_remaining(const void *context,
 	return x68k_audio_pcm8_remaining((const X68K_AUDIO *)context, channel);
 }
 
+static BOOL parse_audio_seconds(const char *text, uint32_t *seconds)
+{
+	uint32_t value = 0;
+
+	if (*text == '\0')
+		return FALSE;
+	for (; *text != '\0'; ++text) {
+		if (*text < '0' || *text > '9' || value > (UINT32_MAX - 9) / 10)
+			return FALSE;
+		value = value * 10 + (*text - '0');
+	}
+	*seconds = value;
+	return TRUE;
+}
+
 int main( int argc, char *argv[], char *envp[] )
 {
 	char	fname [ 89 ];		/* 実行ファイル名 */
@@ -176,6 +191,7 @@ int main( int argc, char *argv[], char *envp[] )
 	int ret;
 	BOOL restart;
 	const char *audio_wav_path;
+	uint32_t wav_duration, wav_fade;
 	BOOL audio_live;
 	BOOL raw_input_active;
 
@@ -185,6 +201,7 @@ Restart:
 	argbase = 0;
 	stack_size = RUN68_DEFAULT_STACK_SIZE;
 	audio_wav_path = NULL;
+	wav_duration = wav_fade = 0;
 	audio_live = FALSE;
 	raw_input_active = FALSE;
 	pcm8_set_backend(NULL, NULL, NULL, NULL);
@@ -207,6 +224,22 @@ Restart:
                 audio_live = FALSE;
                 if (audio_wav_path[0] == '\0') {
                     fprintf(stderr, "--audio=wav: には出力先が必要です。\n");
+                    return 1;
+                }
+                continue;
+            }
+            if (strncmp(fsp, "--wav-duration=", 15) == 0) {
+                /* 32-bit RIFF size at 62500 stereo frames per second. */
+                if (!parse_audio_seconds(fsp + 15, &wav_duration) ||
+                    wav_duration == 0 || wav_duration > 17179) {
+                    fprintf(stderr, "--wav-duration は 1〜17179 秒で指定してください。\n");
+                    return 1;
+                }
+                continue;
+            }
+            if (strncmp(fsp, "--wav-fade=", 11) == 0) {
+                if (!parse_audio_seconds(fsp + 11, &wav_fade)) {
+                    fprintf(stderr, "--wav-fade は秒数を整数で指定してください。\n");
                     return 1;
                 }
                 continue;
@@ -310,6 +343,11 @@ Restart:
         }
     }
     argbase = i; /* argbase以前の引数はすべてオプションである。*/
+	if ((wav_duration != 0 && audio_wav_path == NULL) ||
+	    wav_fade > wav_duration) {
+		fprintf(stderr, "録音時間とフェードには --audio=wav: と有効な時間指定が必要です。\n");
+		return 1;
+	}
 	if ((audio_live || audio_wav_path != NULL) &&
 	    !cpu_backend_is_musashi()) {
 		fprintf(stderr, "音声出力は現在 --cpu=musashi が必要です。\n");
@@ -347,6 +385,8 @@ Restart:
 		fprintf(stderr, "             --cpu=legacy|musashi  select MPU backend\n");
 		fprintf(stderr, "             --audio=live          play YM2151 in real time\n");
 		fprintf(stderr, "             --audio=wav:file      write YM2151 audio\n");
+		fprintf(stderr, "             --wav-duration=SEC    stop after SEC seconds of audio\n");
+		fprintf(stderr, "             --wav-fade=SEC        fade the final SEC seconds\n");
 		return( 1 );
 	}
 
@@ -494,7 +534,7 @@ Restart:
 	trap_table_make();
 	if (audio_live || audio_wav_path != NULL) {
 		audio_device = audio_live ? x68k_audio_create_live() :
-		                              x68k_audio_create_wav(audio_wav_path);
+		                              x68k_audio_create_wav(audio_wav_path, wav_duration, wav_fade);
 		if (audio_device == NULL) {
 			if (audio_live)
 				fprintf(stderr, "リアルタイム音声出力を開始できません。\n");
@@ -541,9 +581,9 @@ Restart:
 	if (trace_f)
 		fprintf(stderr, "MPUバックエンド=%s\n", cpu_backend_name());
 	if ( ini_info.trap_emulate == TRUE )
-		ret = exec_trap(&restart);
+		ret = exec_trap(&restart, wav_duration != 0);
 	else
-		ret = exec_notrap(&restart);
+		ret = exec_notrap(&restart, wav_duration != 0);
 	if (raw_input_active)
 		run68_console_end_raw_input();
 	iocs_set_adpcm_backend(NULL, NULL, NULL, NULL);
@@ -590,7 +630,7 @@ Restart:
  　機能：割り込みをエミュレートして実行する
  戻り値：なし
 */
-static int exec_trap(BOOL *restart)
+static int exec_trap(BOOL *restart, BOOL timed_recording)
 {
 	UChar	*trap_mem1;
 	UChar	*trap_mem2;
@@ -712,8 +752,11 @@ NextInstruction:
         if ((ret = setjmp(jmp_when_abort)) != 0)
         {
 			cpu_instruction_active = FALSE;
-			if (ret != RUN68_ABORT_CPU_EXCEPTION)
+			if (ret != RUN68_ABORT_CPU_EXCEPTION) {
+				if (timed_recording && !debug_flag)
+					return 1;
 				debug_on = TRUE;
+			}
             continue;
         }
 		cpu_instruction_active = TRUE;
@@ -725,6 +768,8 @@ NextInstruction:
 		cpu_instruction_active = FALSE;
 		x68k_audio_advance_cpu_cycles(audio_device,
 		                              cpu_backend_last_cycles());
+		if (!ecode && x68k_audio_wav_should_stop(audio_device))
+			return 0;
 		{
 			int mfp_vector = x68k_bus_opm_irq_vector();
 			BOOL irq_enabled = iocs_opm_interrupt_handler() != 0 ||
@@ -757,7 +802,7 @@ EndOfFunc:
    戻り値：
      終了コード
 */
-static int exec_notrap(BOOL *restart)
+static int exec_notrap(BOOL *restart, BOOL timed_recording)
 {
 	RUN68_COMMAND cmd;
 	BOOL    cont_flag = TRUE;
@@ -844,8 +889,11 @@ NextInstruction:
 		if ((ret = setjmp(jmp_when_abort)) != 0)
 		{
 			cpu_instruction_active = FALSE;
-			if (ret != RUN68_ABORT_CPU_EXCEPTION)
+			if (ret != RUN68_ABORT_CPU_EXCEPTION) {
+				if (timed_recording && !debug_flag)
+					return 1;
 				debug_on = TRUE;
+			}
 			continue;
 		}
 		cpu_instruction_active = TRUE;
@@ -857,6 +905,8 @@ NextInstruction:
 		cpu_instruction_active = FALSE;
 		x68k_audio_advance_cpu_cycles(audio_device,
 		                              cpu_backend_last_cycles());
+		if (!ecode && x68k_audio_wav_should_stop(audio_device))
+			return 0;
 		{
 			int mfp_vector = x68k_bus_opm_irq_vector();
 			BOOL irq_enabled = iocs_opm_interrupt_handler() != 0 ||
