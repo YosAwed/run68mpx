@@ -99,6 +99,10 @@ BOOL run68_stream_input_ready(FILE *stream)
 	int key;
 	int read_error;
 
+	/* Ctrl-D on a terminal is not a lasting end of input, even when a
+	   guest file read saw it first. Closed pipes and files stay at EOF. */
+	if (feof(stream) && !ferror(stream) && isatty(fd))
+		clearerr(stream);
 	if (feof(stream) || ferror(stream))
 		return FALSE;
 	flags = fcntl(fd, F_GETFL);
